@@ -406,10 +406,20 @@ async function getCandidates(): Promise<
 // QUALIFYING CANDIDATES
 // ===============================================================
 
+
 function selectCandidates(
   pairs: JsonMap[],
 ): JsonMap[] {
-  return pairs
+  const stats = {
+    total: pairs.length,
+    rejectedMarketCap: 0,
+    rejectedLiquidity: 0,
+    rejectedVolume: 0,
+    rejectedScore: 0,
+    qualified: 0,
+  };
+
+  const candidates = pairs
     .map((pair) => {
       const marketCap =
         num(pair?.marketCap) ||
@@ -421,36 +431,49 @@ function selectCandidates(
       const volume24 =
         volume(pair);
 
+      // 1. Market Cap
       if (
-        marketCap <
-          MIN_MARKET_CAP ||
-        marketCap >
-          MAX_MARKET_CAP
+        marketCap < MIN_MARKET_CAP ||
+        marketCap > MAX_MARKET_CAP
       ) {
+        stats.rejectedMarketCap++;
         return null;
       }
 
+      // 2. Liquidity
       if (
-        liquidityUsd <
-        MIN_LIQUIDITY
+        liquidityUsd < MIN_LIQUIDITY
       ) {
+        stats.rejectedLiquidity++;
         return null;
       }
 
+      // 3. Volume 24h
       if (
-        volume24 <
-        MIN_VOLUME_24H
+        volume24 < MIN_VOLUME_24H
       ) {
+        stats.rejectedVolume++;
         return null;
       }
 
+      // 4. Score
       const score =
         calculateScore(pair);
 
-      if (
-        score <
-        MIN_SCORE
-      ) {
+      if (score < MIN_SCORE) {
+        stats.rejectedScore++;
+
+        console.log(
+          "PRO MEME ENGINE: score rejected",
+          JSON.stringify({
+            symbol: pair?.baseToken?.symbol,
+            score,
+            marketCap,
+            liquidityUsd,
+            volume24,
+          }),
+        );
+
         return null;
       }
 
@@ -465,23 +488,31 @@ function selectCandidates(
       ): item is {
         pair: JsonMap;
         score: number;
-      } =>
-        item !== null,
+      } => item !== null,
     )
     .sort(
-      (a, b) =>
-        b.score -
-        a.score,
+      (a, b) => b.score - a.score,
     )
     .map((item) => ({
       ...item.pair,
       __score: item.score,
     }));
+
+  stats.qualified = candidates.length;
+
+  console.log(
+    "PRO MEME ENGINE: FILTER DIAGNOSTICS",
+    JSON.stringify(stats),
+  );
+
+  return candidates;
 }
+
 
 // ===============================================================
 // RECENT TOKEN CHECK
 // ===============================================================
+
 
 async function hasRecentTokenSignal(
   tokenAddress: string,
@@ -489,7 +520,7 @@ async function hasRecentTokenSignal(
   const since =
     new Date(
       Date.now() -
-        24 *
+        4 *
           60 *
           60 *
           1000,
@@ -519,6 +550,7 @@ async function hasRecentTokenSignal(
     0
   );
 }
+
 
 // ===============================================================
 // SAVE SIGNAL
@@ -759,70 +791,116 @@ Deno.serve(async (req) => {
     );
   }
 
-  const authHeader = req.headers.get("Authorization");
-  const token = authHeader?.replace(/^Bearer\s+/i, "");
+  
+  const configuredCronSecret =
+    Deno.env.get("PRO_MEME_CRON_SECRET");
 
-  if (!token) {
-    return new Response(
-      JSON.stringify({ error: "Unauthorized" }),
-      {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "application/json",
+  const suppliedCronSecret =
+    req.headers.get("x-pro-meme-cron-secret");
+
+  const isCronRequest =
+    Boolean(
+      configuredCronSecret &&
+      suppliedCronSecret &&
+      configuredCronSecret === suppliedCronSecret
+    );
+
+  if (!isCronRequest) {
+    const authHeader =
+      req.headers.get("Authorization");
+
+    const token =
+      authHeader?.replace(/^Bearer\s+/i, "");
+
+    if (!token) {
+      return new Response(
+        JSON.stringify({ error: "Unauthorized" }),
+        {
+          status: 401,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
         },
-      },
+      );
+    }
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser(token);
+
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: "Unauthorized" }),
+        {
+          status: 401,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+
+    const now = new Date().toISOString();
+
+    const { data: subscription, error: subscriptionError } =
+      await supabase
+        .from("user_subscriptions")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .gt("expires_at", now)
+        .is("revocation_date", null)
+        .limit(1)
+        .maybeSingle();
+
+    if (subscriptionError) {
+      console.error(
+        "PRO subscription check failed:",
+        subscriptionError,
+      );
+
+      return new Response(
+        JSON.stringify({
+          error: "Could not verify subscription",
+        }),
+        {
+          status: 500,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+
+    if (!subscription) {
+      return new Response(
+        JSON.stringify({
+          error: "PRO subscription required",
+        }),
+        {
+          status: 403,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+
+    console.log(
+      "PRO MEME ENGINE: active subscription verified for",
+      user.id,
+    );
+  } else {
+    console.log(
+      "PRO MEME ENGINE: authorized internal Cron request",
     );
   }
 
-  const { data: { user }, error: authError } =
-    await supabase.auth.getUser(token);
-
-  if (authError || !user) {
-    return new Response(
-      JSON.stringify({ error: "Unauthorized" }),
-      {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "application/json",
-        },
-      },
-    );
-  }
-
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("plan")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profileError) {
-    console.error("PRO profile check failed:", profileError);
-    return new Response(
-      JSON.stringify({ error: "Could not verify subscription" }),
-      {
-        status: 500,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "application/json",
-        },
-      },
-    );
-  }
-
-  if (String(profile?.plan ?? "").toUpperCase() !== "PRO") {
-    return new Response(
-      JSON.stringify({ error: "PRO subscription required" }),
-      {
-        status: 403,
-        headers: {
-          ...corsHeaders,
-          "Content-Type": "application/json",
-        },
-      },
-    );
-  }
   try {
     console.log(
       "PRO MEME ENGINE: started",
@@ -953,7 +1031,7 @@ Deno.serve(async (req) => {
           success: true,
           created: false,
           reason:
-            "All qualifying candidates were already used within 24h.",
+            "All qualifying candidates were already used within 4h.",
         }),
         {
           status: 200,
@@ -995,7 +1073,7 @@ Deno.serve(async (req) => {
           success: true,
           created: false,
           reason:
-            "Candidate already used within 24h.",
+            "Candidate already used within 4h.",
         }),
         {
           status: 200,

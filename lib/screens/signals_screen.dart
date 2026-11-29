@@ -1647,110 +1647,72 @@ class _SignalsScreenState extends State<SignalsScreen> {
     );
   }
 
+  
   Widget _buildUnlockedPro() {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: colors.card,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: neonBlue.withOpacity(.28)),
-        boxShadow: [
-          BoxShadow(color: neonBlue.withOpacity(.06), blurRadius: 32),
-        ],
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-            decoration: BoxDecoration(
-              color: neonBlue.withOpacity(.045),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(
-                    color: neonBlue,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Text(
-                  _t('proAccess'),
-                  style: GoogleFonts.poppins(
-                    color: neonBlue,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: .8,
-                  ),
-                ),
-                const Spacer(),
-                const Icon(Icons.auto_awesome_rounded, color: neonBlue, size: 15),
-              ],
-            ),
+    return Column(
+      children: [
+        // PRO MEME - osobne okienko
+        Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: colors.card,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: neonBlue.withOpacity(.28)),
+            boxShadow: [
+              BoxShadow(color: neonBlue.withOpacity(.06), blurRadius: 32),
+            ],
           ),
-          _buildProMemeCarousel(),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 17),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(
-                5,
-                (index) => Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: index == _proPage ? 18 : 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: index == _proPage
-                        ? neonBlue
-                        : colors.border.withOpacity(.35),
-                    borderRadius: BorderRadius.circular(10),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: neonBlue.withOpacity(.045),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(28),
                   ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: neonBlue,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Text(
+                      _t('proAccess'),
+                      style: GoogleFonts.poppins(
+                        color: neonBlue,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: .8,
+                      ),
+                    ),
+                    const Spacer(),
+                    const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: neonBlue,
+                      size: 15,
+                    ),
+                  ],
                 ),
               ),
-            ),
+              _buildProMemeCarousel(),
+              const SizedBox(height: 8),
+            ],
           ),
-          
-          const SizedBox(height: 12),
+        ),
 
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 4),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.show_chart_rounded,
-                  color: neonBlue,
-                  size: 17,
-                ),
-                const SizedBox(width: 9),
-                Text(
-                  'OKX FUTURES',
-                  style: GoogleFonts.poppins(
-                    color: neonBlue,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  'PRO',
-                  style: GoogleFonts.poppins(
-                    color: colors.secondaryText,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
+        const SizedBox(height: 24),
 
-          _buildProFuturesSection(),
-          const SizedBox(height: 16),
-        ],
-      ),
+      ],
     );
   }
 
@@ -1800,6 +1762,9 @@ class _SignalsScreenState extends State<SignalsScreen> {
           height: 420,
           child: PageView.builder(
             controller: _proPageController,
+            physics: const PageScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
             itemCount: pageCount,
             onPageChanged: (index) {
               if (!mounted) return;

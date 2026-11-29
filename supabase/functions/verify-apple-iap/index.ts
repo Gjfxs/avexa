@@ -78,12 +78,18 @@ function hasExtension(cert: X509Certificate, oid: string): boolean {
   return cert.extensions.some((extension) => extension.type === oid);
 }
 
-function isCertificateCurrentlyValid(cert: X509Certificate): boolean {
-  const now = Date.now();
+function isCertificateValidAt(
+  cert: X509Certificate,
+  timestamp: number,
+): boolean {
+  const notBefore = new Date(cert.notBefore).getTime();
+  const notAfter = new Date(cert.notAfter).getTime();
 
   return (
-    new Date(cert.notBefore).getTime() <= now &&
-    new Date(cert.notAfter).getTime() >= now
+    Number.isFinite(notBefore) &&
+    Number.isFinite(notAfter) &&
+    timestamp >= notBefore &&
+    timestamp <= notAfter
   );
 }
 
@@ -191,15 +197,6 @@ async function verifyAppleJws(signedTransaction: string) {
     trustedRootConfig.name,
   );
 
-  // Check certificate validity periods.
-  if (
-    !isCertificateCurrentlyValid(leaf) ||
-    !isCertificateCurrentlyValid(intermediate) ||
-    !isCertificateCurrentlyValid(trustedRoot)
-  ) {
-    throw new Error("Apple certificate expired or not yet valid");
-  }
-
   // Check certificate issuer relationships.
   if (
     intermediate.issuer !== trustedRoot.subject ||
@@ -253,8 +250,26 @@ async function verifyAppleJws(signedTransaction: string) {
     throw new Error("Invalid transaction payload");
   }
 
+  // Validate certificate dates against Apple's signedDate.
+  if (
+    typeof payload.signedDate !== "number" ||
+    !Number.isFinite(payload.signedDate)
+  ) {
+    throw new Error("Invalid Apple transaction signedDate");
+  }
+
+  const signedDate = payload.signedDate;
+
+  if (
+    !isCertificateValidAt(leaf, signedDate) ||
+    !isCertificateValidAt(intermediate, signedDate) ||
+    !isCertificateValidAt(trustedRoot, signedDate)
+  ) {
+    throw new Error("Apple certificate was not valid at signing time");
+  }
+
   return payload as Record<string, unknown>;
-}
+  }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -342,8 +357,11 @@ Deno.serve(async (req: Request) => {
       throw new Error("Family Sharing purchases are not supported");
     }
 
-    if (environment !== "Sandbox") {
-      throw new Error("Only Sandbox purchases are accepted during testing");
+    if (
+      environment !== "Sandbox" &&
+      environment !== "Production"
+    ) {
+      throw new Error("Unsupported App Store environment");
     }
 
     const purchaseDate = transaction.purchaseDate;

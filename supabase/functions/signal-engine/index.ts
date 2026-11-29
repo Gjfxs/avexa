@@ -1250,44 +1250,34 @@ function roundPrice(
 // ACTIVE SIGNAL CHECK
 // ============================================================
 
-async function hasActiveSignal(
-  symbol: string
-) {
+
+async function hasActiveSignal(symbol: string): Promise<boolean> {
+  const now = new Date().toISOString();
+
   const url =
     `${SUPABASE_URL}/rest/v1/signals` +
     `?symbol=eq.${encodeURIComponent(symbol)}` +
     `&market=eq.FUTURES` +
     `&status=in.(ACTIVE,TP1_HIT,TP2_HIT)` +
+    `&expires_at=gt.${encodeURIComponent(now)}` +
     `&select=id`;
 
-  const response =
-    await fetch(
-      url,
-      {
-        headers:
-          SUPABASE_HEADERS,
-      }
-    );
+  const response = await fetch(url, {
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    },
+  });
 
-  if (
-    !response.ok
-  ) {
-    const text =
-      await response.text();
-
-    throw new Error(
-      `Active signal check failed: ${response.status}: ${text}`
-    );
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Failed to check active signal: ${error}`);
   }
 
-  const data =
-    await response.json();
-
-  return (
-    Array.isArray(data) &&
-    data.length > 0
-  );
+  const data = await response.json();
+  return Array.isArray(data) && data.length > 0;
 }
+
 
 // ============================================================
 // SAVE SIGNAL
