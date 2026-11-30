@@ -1,8 +1,7 @@
+
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'dart:io';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/avatar_service.dart';
+import '../screens/subscription_screen.dart';
 
 class AvatarPickerSheet extends StatelessWidget {
   final bool isPremium;
@@ -50,7 +49,6 @@ class AvatarPickerSheet extends StatelessWidget {
       ),
       child: ListView(
         children: [
-
           // HANDLE
           Center(
             child: Container(
@@ -79,8 +77,8 @@ class AvatarPickerSheet extends StatelessWidget {
           const SizedBox(height: 28),
 
           // FREE
-          Row(
-            children: const [
+          const Row(
+            children: [
               Text(
                 "FREE",
                 style: TextStyle(
@@ -108,17 +106,14 @@ class AvatarPickerSheet extends StatelessWidget {
             itemBuilder: (context, index) {
               return GestureDetector(
                 onTap: () {
-                  Navigator.pop(
-                    context,
-                    freeAvatars[index],
-                  );
+                  Navigator.pop(context, freeAvatars[index]);
                 },
                 child: Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.blue.withOpacity(.15),
+                        color: Colors.blue.withValues(alpha: .15),
                         blurRadius: 15,
                       ),
                     ],
@@ -148,16 +143,14 @@ class AvatarPickerSheet extends StatelessWidget {
                   letterSpacing: 1.2,
                 ),
               ),
-
               const SizedBox(width: 8),
-
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 8,
                   vertical: 3,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.amber.withOpacity(.12),
+                  color: Colors.amber.withValues(alpha: .12),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Text(
@@ -192,21 +185,16 @@ class AvatarPickerSheet extends StatelessWidget {
                     return;
                   }
 
-                  Navigator.pop(
-                    context,
-                    premiumAvatars[index],
-                  );
+                  Navigator.pop(context, premiumAvatars[index]);
                 },
                 child: Stack(
                   children: [
-
                     ClipOval(
                       child: Image.asset(
                         premiumAvatars[index],
                         fit: BoxFit.cover,
                       ),
                     ),
-
                     if (!isPremium)
                       Container(
                         decoration: const BoxDecoration(
@@ -214,7 +202,6 @@ class AvatarPickerSheet extends StatelessWidget {
                           shape: BoxShape.circle,
                         ),
                       ),
-
                     if (!isPremium)
                       const Center(
                         child: Icon(
@@ -242,7 +229,6 @@ class AvatarPickerSheet extends StatelessWidget {
               final url = await AvatarService.uploadAvatar();
 
               if (url == null) return;
-
               if (!context.mounted) return;
 
               Navigator.pop(context, url);
@@ -253,22 +239,19 @@ class AvatarPickerSheet extends StatelessWidget {
                 vertical: 16,
               ),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(.04),
+                color: Colors.white.withValues(alpha: .04),
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: Colors.amber.withOpacity(.25),
+                  color: Colors.amber.withValues(alpha: .25),
                 ),
               ),
-              child: Row(
-                children: const [
-
+              child: const Row(
+                children: [
                   Icon(
                     Icons.add_a_photo_outlined,
                     color: Colors.amber,
                   ),
-
                   SizedBox(width: 14),
-
                   Expanded(
                     child: Text(
                       "Use your own photo",
@@ -279,7 +262,6 @@ class AvatarPickerSheet extends StatelessWidget {
                       ),
                     ),
                   ),
-
                   Icon(
                     Icons.lock_rounded,
                     color: Colors.amber,
@@ -297,23 +279,25 @@ class AvatarPickerSheet extends StatelessWidget {
   }
 
   void _showPremiumDialog(BuildContext context) {
+    final navigator = Navigator.of(context);
+
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           backgroundColor: const Color(0xff151A2E),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(24),
           ),
           title: const Text(
-            "Premium Feature",
+            "Avexa PRO Feature",
             style: TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.bold,
             ),
           ),
           content: const Text(
-            "Unlock exclusive Ax avatars and use your own profile picture with AnalyX Premium.",
+            "Unlock exclusive Avexa avatars and use your own profile picture with Avexa PRO.",
             style: TextStyle(
               color: Colors.white70,
               height: 1.5,
@@ -322,7 +306,7 @@ class AvatarPickerSheet extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.pop(context);
+                Navigator.pop(dialogContext);
               },
               child: const Text(
                 "NOT NOW",
@@ -333,15 +317,24 @@ class AvatarPickerSheet extends StatelessWidget {
             ),
             ElevatedButton(
               onPressed: () {
-                Navigator.pop(context);
+                // Close dialog.
+                Navigator.pop(dialogContext);
+
+                // Close Avatar Picker.
+                navigator.pop();
+
+                // Open subscription screen.
+                navigator.push(
+                  MaterialPageRoute(
+                    builder: (_) => const SubscriptionScreen(),
+                  ),
+                );
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.amber,
                 foregroundColor: Colors.black,
               ),
-              child: const Text(
-                "UPGRADE",
-              ),
+              child: const Text("UPGRADE"),
             ),
           ],
         );

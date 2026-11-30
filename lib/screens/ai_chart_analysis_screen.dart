@@ -10,17 +10,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../l10n/app_localizations.dart';
 import '../theme.dart';
 import '../widgets/app_page_header.dart';
+import 'package:functions_client/functions_client.dart';
+import 'subscription_screen.dart';
 
 class AiChartAnalysisScreen extends StatefulWidget {
   const AiChartAnalysisScreen({super.key});
 
   @override
-  State<AiChartAnalysisScreen> createState() =>
-      _AiChartAnalysisScreenState();
+  State<AiChartAnalysisScreen> createState() => _AiChartAnalysisScreenState();
 }
 
-class _AiChartAnalysisScreenState
-    extends State<AiChartAnalysisScreen> {
+class _AiChartAnalysisScreenState extends State<AiChartAnalysisScreen> {
   final ImagePicker _imagePicker = ImagePicker();
 
   CameraController? _cameraController;
@@ -30,10 +30,50 @@ class _AiChartAnalysisScreenState
   bool _cameraActive = false;
   bool _cameraStarting = false;
   bool _isAnalyzing = false;
+  bool _usageLoading = true;
+  bool _usageIsPro = false;
+  int _usedToday = 0;
 
   // ================================================================
   // ANALYZE CHART
   // ================================================================
+
+  Future<void> _loadUsage() async {
+    try {
+      final response = await Supabase.instance.client.rpc(
+        'get_ai_chart_analysis_usage',
+      );
+
+      if (!mounted) return;
+
+      if (response is! Map) {
+        setState(() {
+          _usageLoading = false;
+        });
+        return;
+      }
+
+      setState(() {
+        _usageIsPro = response['is_pro'] == true;
+        _usedToday = (response['used_today'] as num?)?.toInt() ?? 0;
+        _usageLoading = false;
+      });
+    } catch (e) {
+      debugPrint('AI CHART USAGE ERROR: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        _usageLoading = false;
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsage();
+  }
 
   Future<void> _analyzeChart() async {
     if (_selectedImage == null || _isAnalyzing) {
@@ -54,39 +94,28 @@ class _AiChartAnalysisScreenState
 
       final bytes = await _selectedImage!.readAsBytes();
 
-      debugPrint(
-        'AI CHART: Image size: ${bytes.length} bytes',
-      );
+      debugPrint('AI CHART: Image size: ${bytes.length} bytes');
 
       final base64Image = base64Encode(bytes);
 
       final path = _selectedImage!.path.toLowerCase();
 
-      final mimeType = path.endsWith('.png')
-          ? 'image/png'
-          : 'image/jpeg';
+      final mimeType = path.endsWith('.png') ? 'image/png' : 'image/jpeg';
 
       final imageData = 'data:$mimeType;base64,$base64Image';
 
       debugPrint('AI CHART: Image converted to base64.');
 
-      debugPrint(
-        'AI CHART: Calling Supabase chart-analysis...',
-      );
+      debugPrint('AI CHART: Calling Supabase chart-analysis...');
 
-      final response =
-          await Supabase.instance.client.functions.invoke(
+      final response = await Supabase.instance.client.functions.invoke(
         'super-task',
-        body: {
-          'image': imageData,
-        },
+        body: {'image': imageData},
       );
 
       debugPrint('AI CHART: Supabase response received.');
 
-      debugPrint(
-        'AI CHART: Response data: ${response.data}',
-      );
+      debugPrint('AI CHART: Response data: ${response.data}');
 
       final data = response.data;
 
@@ -95,9 +124,7 @@ class _AiChartAnalysisScreenState
       }
 
       if (data is! Map) {
-        throw Exception(
-          l10n.aiChartUnexpectedResponseError(data.toString()),
-        );
+        throw Exception(l10n.aiChartUnexpectedResponseError(data.toString()));
       }
 
       if (data['error'] != null) {
@@ -110,11 +137,12 @@ class _AiChartAnalysisScreenState
         throw Exception(l10n.aiChartEmptyAnalysisError);
       }
 
+      await _loadUsage();
+
       final rawStructured = data['analysis_data'];
-      final Map<String, dynamic>? structuredAnalysis =
-          rawStructured is Map
-              ? Map<String, dynamic>.from(rawStructured)
-              : null;
+      final Map<String, dynamic>? structuredAnalysis = rawStructured is Map
+          ? Map<String, dynamic>.from(rawStructured)
+          : null;
 
       debugPrint(
         'AI CHART: Structured data available: '
@@ -129,16 +157,11 @@ class _AiChartAnalysisScreenState
         _isAnalyzing = false;
       });
 
-      _showAnalysisResult(
-        analysis,
-        structured: structuredAnalysis,
-      );
+      _showAnalysisResult(analysis, structured: structuredAnalysis);
     } catch (e, stackTrace) {
       debugPrint('AI CHART ERROR: $e');
 
-      debugPrint(
-        'AI CHART STACK TRACE:\n$stackTrace',
-      );
+      debugPrint('AI CHART STACK TRACE:\n$stackTrace');
 
       if (!mounted) return;
 
@@ -146,11 +169,20 @@ class _AiChartAnalysisScreenState
         _isAnalyzing = false;
       });
 
+      if (e is FunctionException &&
+          e.status == 429 &&
+          e.details is Map &&
+          (e.details as Map)['code'] == 'DAILY_LIMIT_REACHED') {
+        debugPrint('AI CHART: Daily FREE limit reached.');
+
+        await _loadUsage();
+        _showDailyLimitDialog();
+        return;
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            l10n.aiChartAnalysisError(e.toString()),
-          ),
+          content: Text(l10n.aiChartAnalysisError(e.toString())),
           duration: const Duration(seconds: 6),
         ),
       );
@@ -175,9 +207,7 @@ class _AiChartAnalysisScreenState
       showDragHandle: false,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(28),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (sheetContext) {
         return SafeArea(
@@ -205,9 +235,7 @@ class _AiChartAnalysisScreenState
                         decoration: BoxDecoration(
                           color: neonBlue.withOpacity(.10),
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: neonBlue.withOpacity(.20),
-                          ),
+                          border: Border.all(color: neonBlue.withOpacity(.20)),
                         ),
                         child: const Icon(
                           Icons.auto_awesome_rounded,
@@ -281,6 +309,110 @@ class _AiChartAnalysisScreenState
                   ),
                 ],
               ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showDailyLimitDialog() {
+    final colors = Theme.of(context).extension<AvexaColors>()!;
+
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: colors.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: colors.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 62,
+                  height: 62,
+                  decoration: BoxDecoration(
+                    color: neonBlue.withOpacity(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: neonBlue,
+                    size: 30,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'Daily AI Chart Limit Reached',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    color: colors.primaryText,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'You have used all 3 free AI chart analyses for today.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(
+                    color: colors.secondaryText,
+                    fontSize: 13,
+                    height: 1.6,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Unlock unlimited AI chart analysis with Avexa PRO.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(
+                    color: colors.primaryText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Your free analyses reset at midnight (Poland time).',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(
+                    color: colors.mutedText,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(dialogContext);
+
+                      Navigator.of(context)
+                          .push(
+                            MaterialPageRoute(
+                              builder: (_) => const SubscriptionScreen(),
+                            ),
+                          )
+                          .then((_) => _loadUsage());
+                    },
+                    child: Text(
+                      'Upgrade to PRO',
+                      style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -376,9 +508,7 @@ class _AiChartAnalysisScreenState
     } catch (e) {
       if (!mounted) return;
 
-      _showError(
-        AppLocalizations.of(context)!.aiChartCaptureError,
-      );
+      _showError(AppLocalizations.of(context)!.aiChartCaptureError);
     }
   }
 
@@ -405,9 +535,7 @@ class _AiChartAnalysisScreenState
     } catch (e) {
       if (!mounted) return;
 
-      _showError(
-        AppLocalizations.of(context)!.aiChartSelectImageError,
-      );
+      _showError(AppLocalizations.of(context)!.aiChartSelectImageError);
     }
   }
 
@@ -454,22 +582,14 @@ class _AiChartAnalysisScreenState
   // ================================================================
 
   void _showError(String message) {
-    final colors =
-        Theme.of(context).extension<AvexaColors>()!;
+    final colors = Theme.of(context).extension<AvexaColors>()!;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: GoogleFonts.poppins(
-            fontSize: 12,
-          ),
-        ),
+        content: Text(message, style: GoogleFonts.poppins(fontSize: 12)),
         backgroundColor: colors.elevatedCard,
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
@@ -480,8 +600,7 @@ class _AiChartAnalysisScreenState
 
   @override
   Widget build(BuildContext context) {
-    final colors =
-        Theme.of(context).extension<AvexaColors>()!;
+    final colors = Theme.of(context).extension<AvexaColors>()!;
     final l10n = AppLocalizations.of(context)!;
 
     return Scaffold(
@@ -493,17 +612,16 @@ class _AiChartAnalysisScreenState
           builder: (context, constraints) {
             // Keep the controls above the app's overlaid bottom nav.
             // The reserved space prevents overlap on different screen sizes.
-            final bottomNavClearance =
-                MediaQuery.of(context).size.height < 700 ? 100.0 : 112.0;
+            final bottomNavClearance = MediaQuery.of(context).size.height < 700
+                ? 100.0
+                : 112.0;
 
             return Column(
               children: [
                 // HEADER
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                  child: AppPageHeader(
-                    title: l10n.aiChartTitle,
-                  ),
+                  child: AppPageHeader(title: l10n.aiChartTitle),
                 ),
 
                 Padding(
@@ -525,17 +643,16 @@ class _AiChartAnalysisScreenState
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, scannerConstraints) {
-                      final availableHeight =
-                          scannerConstraints.maxHeight;
+                      final availableHeight = scannerConstraints.maxHeight;
 
                       // Limit scanner height so controls have their own space.
-                      final scannerHeight =
-                          (availableHeight * 0.94).clamp(180.0, 680.0);
+                      final scannerHeight = (availableHeight * 0.94).clamp(
+                        180.0,
+                        680.0,
+                      );
 
                       return SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
                         child: Center(
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
@@ -551,6 +668,9 @@ class _AiChartAnalysisScreenState
                                 selectedImage: _selectedImage,
                                 onEnableCamera: _startCamera,
                                 onCancelImage: _cancelSelectedImage,
+                                usageLoading: _usageLoading,
+                                usageIsPro: _usageIsPro,
+                                usedToday: _usedToday,
                               ),
                             ),
                           ),
@@ -562,12 +682,7 @@ class _AiChartAnalysisScreenState
 
                 // CONTROLS: fixed outside the scanner's scroll view
                 Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    10,
-                    16,
-                    bottomNavClearance,
-                  ),
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, bottomNavClearance),
                   child: _selectedImage == null
                       ? Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -582,9 +697,7 @@ class _AiChartAnalysisScreenState
 
                             _CameraButton(
                               active: _cameraActive,
-                              onTap: _cameraActive
-                                  ? _takePhoto
-                                  : _startCamera,
+                              onTap: _cameraActive ? _takePhoto : _startCamera,
                             ),
 
                             const Spacer(),
@@ -594,10 +707,7 @@ class _AiChartAnalysisScreenState
                               colors: colors,
                               purple: true,
                               onTap: () {
-                                _showAnalysisHistory(
-                                  context,
-                                  colors,
-                                );
+                                _showAnalysisHistory(context, colors);
                               },
                             ),
                           ],
@@ -620,21 +730,13 @@ class _AiChartAnalysisScreenState
   // ================================================================
 
   Future<List<Map<String, dynamic>>> _loadAnalysisHistory() async {
-    final cutoff = DateTime.now().toUtc().subtract(
-          const Duration(hours: 24),
-        );
+    final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 24));
 
     final response = await Supabase.instance.client
         .from('ai_chart_analyses')
         .select('id, analysis, created_at')
-        .gte(
-          'created_at',
-          cutoff.toIso8601String(),
-        )
-        .order(
-          'created_at',
-          ascending: false,
-        );
+        .gte('created_at', cutoff.toIso8601String())
+        .order('created_at', ascending: false);
 
     return List<Map<String, dynamic>>.from(response);
   }
@@ -681,17 +783,14 @@ class _AiChartAnalysisScreenState
 
                   // Header
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Row(
                       children: [
                         Container(
                           width: 42,
                           height: 42,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF8B5CF6)
-                                .withOpacity(0.14),
+                            color: const Color(0xFF8B5CF6).withOpacity(0.14),
                             borderRadius: BorderRadius.circular(13),
                           ),
                           child: const Icon(
@@ -705,8 +804,7 @@ class _AiChartAnalysisScreenState
 
                         Expanded(
                           child: Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 l10n.aiChartAnalysisHistory,
@@ -730,8 +828,7 @@ class _AiChartAnalysisScreenState
                         ),
 
                         IconButton(
-                          onPressed: () =>
-                              Navigator.pop(sheetContext),
+                          onPressed: () => Navigator.pop(sheetContext),
                           icon: Icon(
                             Icons.close_rounded,
                             color: colors.secondaryText,
@@ -745,9 +842,7 @@ class _AiChartAnalysisScreenState
 
                   // 24h notice
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
@@ -757,9 +852,7 @@ class _AiChartAnalysisScreenState
                       decoration: BoxDecoration(
                         color: colors.card,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: colors.border,
-                        ),
+                        border: Border.all(color: colors.border),
                       ),
                       child: Row(
                         children: [
@@ -788,8 +881,7 @@ class _AiChartAnalysisScreenState
                   const SizedBox(height: 16),
 
                   Expanded(
-                    child: FutureBuilder<
-                        List<Map<String, dynamic>>>(
+                    child: FutureBuilder<List<Map<String, dynamic>>>(
                       future: _loadAnalysisHistory(),
                       builder: (context, snapshot) {
                         if (snapshot.connectionState ==
@@ -847,20 +939,14 @@ class _AiChartAnalysisScreenState
 
                         return ListView.separated(
                           controller: scrollController,
-                          padding: const EdgeInsets.fromLTRB(
-                            20,
-                            0,
-                            20,
-                            24,
-                          ),
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                           itemCount: analyses.length,
                           separatorBuilder: (_, __) =>
                               const SizedBox(height: 10),
                           itemBuilder: (context, index) {
                             final item = analyses[index];
 
-                            final analysis =
-                                item['analysis']?.toString() ?? '';
+                            final analysis = item['analysis']?.toString() ?? '';
 
                             final createdAt = DateTime.tryParse(
                               item['created_at']?.toString() ?? '',
@@ -903,9 +989,7 @@ class _AiChartAnalysisScreenState
               decoration: BoxDecoration(
                 color: colors.card,
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: colors.border,
-                ),
+                border: Border.all(color: colors.border),
               ),
               child: Icon(
                 Icons.history_rounded,
@@ -947,8 +1031,7 @@ class _AiChartAnalysisScreenState
   // ================================================================
 
   void _showSavedAnalysis(String analysis) {
-    final colors =
-        Theme.of(context).extension<AvexaColors>()!;
+    final colors = Theme.of(context).extension<AvexaColors>()!;
     final l10n = AppLocalizations.of(context)!;
 
     showModalBottomSheet(
@@ -957,20 +1040,13 @@ class _AiChartAnalysisScreenState
       backgroundColor: colors.card,
       showDragHandle: false,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(28),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (context) {
         return SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              20,
-              14,
-              20,
-              24,
-            ),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
             child: SizedBox(
               height: MediaQuery.of(context).size.height * .78,
               child: Column(
@@ -994,9 +1070,7 @@ class _AiChartAnalysisScreenState
                         decoration: BoxDecoration(
                           color: neonBlue.withOpacity(.10),
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: neonBlue.withOpacity(.20),
-                          ),
+                          border: Border.all(color: neonBlue.withOpacity(.20)),
                         ),
                         child: const Icon(
                           Icons.auto_awesome_rounded,
@@ -1040,9 +1114,7 @@ class _AiChartAnalysisScreenState
                         decoration: BoxDecoration(
                           color: colors.elevatedCard,
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: colors.border,
-                          ),
+                          border: Border.all(color: colors.border),
                         ),
                         child: Text(
                           analysis,
@@ -1065,10 +1137,7 @@ class _AiChartAnalysisScreenState
                       onPressed: () {
                         Navigator.pop(context);
                       },
-                      icon: const Icon(
-                        Icons.check_rounded,
-                        size: 19,
-                      ),
+                      icon: const Icon(Icons.check_rounded, size: 19),
                       label: Text(
                         l10n.aiChartDone,
                         style: GoogleFonts.poppins(
@@ -1087,7 +1156,6 @@ class _AiChartAnalysisScreenState
     );
   }
 }
-
 
 class _StructuredAnalysisView extends StatelessWidget {
   final Map<String, dynamic> data;
@@ -1116,21 +1184,19 @@ class _StructuredAnalysisView extends StatelessWidget {
     final confidenceValue = data['confidence'];
     final confidence = confidenceValue is num
         ? confidenceValue.toDouble().clamp(0.0, 100.0)
-        : double.tryParse('$confidenceValue')
-                ?.clamp(0.0, 100.0) ??
-            0.0;
+        : double.tryParse('$confidenceValue')?.clamp(0.0, 100.0) ?? 0.0;
 
     final trendColor = trend.toLowerCase().contains('bullish')
         ? const Color(0xFF00C896)
         : trend.toLowerCase().contains('bearish')
-            ? const Color(0xFFFF526B)
-            : neonBlue;
+        ? const Color(0xFFFF526B)
+        : neonBlue;
 
     final riskColor = risk.toLowerCase() == 'high'
         ? const Color(0xFFFF526B)
         : risk.toLowerCase() == 'low'
-            ? const Color(0xFF00C896)
-            : const Color(0xFFFFC857);
+        ? const Color(0xFF00C896)
+        : const Color(0xFFFFC857);
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 12),
@@ -1162,8 +1228,8 @@ class _StructuredAnalysisView extends StatelessWidget {
                     trend.toLowerCase().contains('bullish')
                         ? Icons.trending_up_rounded
                         : trend.toLowerCase().contains('bearish')
-                            ? Icons.trending_down_rounded
-                            : Icons.trending_flat_rounded,
+                        ? Icons.trending_down_rounded
+                        : Icons.trending_flat_rounded,
                     color: trendColor,
                     size: 30,
                   ),
@@ -1236,11 +1302,7 @@ class _StructuredAnalysisView extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    color: neonBlue,
-                    size: 20,
-                  ),
+                  Icon(Icons.auto_awesome_rounded, color: neonBlue, size: 20),
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
@@ -1270,8 +1332,7 @@ class _StructuredAnalysisView extends StatelessWidget {
                   value: confidence / 100,
                   minHeight: 7,
                   backgroundColor: colors.border,
-                  valueColor:
-                      const AlwaysStoppedAnimation<Color>(neonBlue),
+                  valueColor: const AlwaysStoppedAnimation<Color>(neonBlue),
                 ),
               ),
               const SizedBox(height: 9),
@@ -1456,9 +1517,7 @@ class _DetailTile extends StatelessWidget {
         border: Border.all(color: colors.border),
       ),
       child: Theme(
-        data: Theme.of(context).copyWith(
-          dividerColor: Colors.transparent,
-        ),
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 14),
           childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
@@ -1504,6 +1563,9 @@ class _ChartScannerFrame extends StatelessWidget {
   final File? selectedImage;
   final VoidCallback onEnableCamera;
   final VoidCallback onCancelImage;
+  final bool usageLoading;
+  final bool usageIsPro;
+  final int usedToday;
 
   const _ChartScannerFrame({
     required this.colors,
@@ -1513,6 +1575,9 @@ class _ChartScannerFrame extends StatelessWidget {
     required this.selectedImage,
     required this.onEnableCamera,
     required this.onCancelImage,
+    required this.usageLoading,
+    required this.usageIsPro,
+    required this.usedToday,
   });
 
   @override
@@ -1532,48 +1597,36 @@ class _ChartScannerFrame extends StatelessWidget {
               // ==================================================
               // PHOTO
               // ==================================================
-
               if (selectedImage != null)
-                Image.file(
-                  selectedImage!,
-                  fit: BoxFit.cover,
-                )
-
+                Image.file(selectedImage!, fit: BoxFit.cover)
               // ==================================================
               // LIVE CAMERA
               // ==================================================
-
               else if (cameraActive &&
                   cameraController != null &&
                   cameraController!.value.isInitialized)
-                _LiveCameraPreview(
-                  controller: cameraController!,
-                )
-
+                _LiveCameraPreview(controller: cameraController!)
               // ==================================================
               // INITIAL STATE
               // ==================================================
-
               else
                 _CameraStartOverlay(
                   colors: colors,
                   loading: cameraStarting,
                   onEnable: onEnableCamera,
+                  usageLoading: usageLoading,
+                  usageIsPro: usageIsPro,
+                  usedToday: usedToday,
                 ),
 
               // ==================================================
               // DARK OVERLAY ON CAMERA
               // ==================================================
-
-              if (cameraActive)
-                Container(
-                  color: Colors.black.withOpacity(.08),
-                ),
+              if (cameraActive) Container(color: Colors.black.withOpacity(.08)),
 
               // ==================================================
               // FRAME BORDER + CORNERS
               // ==================================================
-
               IgnorePointer(
                 child: CustomPaint(
                   painter: _ScannerFramePainter(
@@ -1587,7 +1640,6 @@ class _ChartScannerFrame extends StatelessWidget {
               // ==================================================
               // CLOSE BUTTON
               // ==================================================
-
               if (selectedImage != null)
                 Positioned(
                   top: 16,
@@ -1629,10 +1681,17 @@ class _CameraStartOverlay extends StatelessWidget {
   final bool loading;
   final VoidCallback onEnable;
 
+  final bool usageLoading;
+  final bool usageIsPro;
+  final int usedToday;
+
   const _CameraStartOverlay({
     required this.colors,
     required this.loading,
     required this.onEnable,
+    required this.usageLoading,
+    required this.usageIsPro,
+    required this.usedToday,
   });
 
   @override
@@ -1641,9 +1700,7 @@ class _CameraStartOverlay extends StatelessWidget {
 
     return Container(
       color: colors.elevatedCard,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 34,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 34),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -1653,9 +1710,7 @@ class _CameraStartOverlay extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: neonBlue.withOpacity(.10),
-              border: Border.all(
-                color: neonBlue.withOpacity(.25),
-              ),
+              border: Border.all(color: neonBlue.withOpacity(.25)),
             ),
             child: const Icon(
               Icons.document_scanner_outlined,
@@ -1703,14 +1758,9 @@ class _CameraStartOverlay extends StatelessWidget {
                         color: Colors.white,
                       ),
                     )
-                  : const Icon(
-                      Icons.camera_alt_outlined,
-                      size: 18,
-                    ),
+                  : const Icon(Icons.camera_alt_outlined, size: 18),
               label: Text(
-                loading
-                    ? l10n.aiChartStartingCamera
-                    : l10n.aiChartEnableCamera,
+                loading ? l10n.aiChartStartingCamera : l10n.aiChartEnableCamera,
                 style: GoogleFonts.poppins(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -1718,6 +1768,37 @@ class _CameraStartOverlay extends StatelessWidget {
               ),
             ),
           ),
+
+          const SizedBox(height: 18),
+
+          if (usageLoading)
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: neonBlue),
+            )
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: neonBlue,
+                  size: 16,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  usageIsPro
+                      ? 'AI analyses today: Unlimited'
+                      : 'AI analyses today: ${usedToday.clamp(0, 3)}/3',
+                  style: GoogleFonts.inter(
+                    color: colors.secondaryText,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -1731,9 +1812,7 @@ class _CameraStartOverlay extends StatelessWidget {
 class _LiveCameraPreview extends StatelessWidget {
   final CameraController controller;
 
-  const _LiveCameraPreview({
-    required this.controller,
-  });
+  const _LiveCameraPreview({required this.controller});
 
   @override
   Widget build(BuildContext context) {
@@ -1764,10 +1843,7 @@ class _ScannerFramePainter extends CustomPainter {
   final Color borderColor;
   final Color cornerColor;
 
-  _ScannerFramePainter({
-    required this.borderColor,
-    required this.cornerColor,
-  });
+  _ScannerFramePainter({required this.borderColor, required this.cornerColor});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1781,19 +1857,11 @@ class _ScannerFramePainter extends CustomPainter {
       ..style = PaintingStyle.stroke;
 
     final borderRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        1,
-        1,
-        size.width - 2,
-        size.height - 2,
-      ),
+      Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
       const Radius.circular(28),
     );
 
-    canvas.drawRRect(
-      borderRect,
-      borderPaint,
-    );
+    canvas.drawRRect(borderRect, borderPaint);
 
     // ============================================================
     // CORNER ACCENTS
@@ -1817,10 +1885,7 @@ class _ScannerFramePainter extends CustomPainter {
       ..lineTo(inset, inset)
       ..lineTo(inset + length, inset);
 
-    canvas.drawPath(
-      topLeft,
-      cornerPaint,
-    );
+    canvas.drawPath(topLeft, cornerPaint);
 
     // ------------------------------------------------------------
     // TOP RIGHT
@@ -1831,10 +1896,7 @@ class _ScannerFramePainter extends CustomPainter {
       ..lineTo(size.width - inset, inset)
       ..lineTo(size.width - inset, inset + length);
 
-    canvas.drawPath(
-      topRight,
-      cornerPaint,
-    );
+    canvas.drawPath(topRight, cornerPaint);
 
     // ------------------------------------------------------------
     // BOTTOM LEFT
@@ -1845,39 +1907,22 @@ class _ScannerFramePainter extends CustomPainter {
       ..lineTo(inset, size.height - inset)
       ..lineTo(inset + length, size.height - inset);
 
-    canvas.drawPath(
-      bottomLeft,
-      cornerPaint,
-    );
+    canvas.drawPath(bottomLeft, cornerPaint);
 
     // ------------------------------------------------------------
     // BOTTOM RIGHT
     // ------------------------------------------------------------
 
     final bottomRight = Path()
-      ..moveTo(
-        size.width - inset - length,
-        size.height - inset,
-      )
-      ..lineTo(
-        size.width - inset,
-        size.height - inset,
-      )
-      ..lineTo(
-        size.width - inset,
-        size.height - inset - length,
-      );
+      ..moveTo(size.width - inset - length, size.height - inset)
+      ..lineTo(size.width - inset, size.height - inset)
+      ..lineTo(size.width - inset, size.height - inset - length);
 
-    canvas.drawPath(
-      bottomRight,
-      cornerPaint,
-    );
+    canvas.drawPath(bottomRight, cornerPaint);
   }
 
   @override
-  bool shouldRepaint(
-    covariant _ScannerFramePainter oldDelegate,
-  ) {
+  bool shouldRepaint(covariant _ScannerFramePainter oldDelegate) {
     return oldDelegate.borderColor != borderColor ||
         oldDelegate.cornerColor != cornerColor;
   }
@@ -1902,9 +1947,7 @@ class _ScannerActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = purple
-        ? const Color(0xFF7B61FF)
-        : neonBlue;
+    final accent = purple ? const Color(0xFF7B61FF) : neonBlue;
 
     return GestureDetector(
       onTap: onTap,
@@ -1914,22 +1957,12 @@ class _ScannerActionButton extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: accent.withOpacity(.055),
-          border: Border.all(
-            color: accent.withOpacity(.45),
-            width: 1.4,
-          ),
+          border: Border.all(color: accent.withOpacity(.45), width: 1.4),
           boxShadow: [
-            BoxShadow(
-              color: accent.withOpacity(.08),
-              blurRadius: 16,
-            ),
+            BoxShadow(color: accent.withOpacity(.08), blurRadius: 16),
           ],
         ),
-        child: Icon(
-          icon,
-          color: accent,
-          size: 24,
-        ),
+        child: Icon(icon, color: accent, size: 24),
       ),
     );
   }
@@ -1943,10 +1976,7 @@ class _CameraButton extends StatelessWidget {
   final bool active;
   final VoidCallback onTap;
 
-  const _CameraButton({
-    required this.active,
-    required this.onTap,
-  });
+  const _CameraButton({required this.active, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1958,10 +1988,7 @@ class _CameraButton extends StatelessWidget {
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(
-            color: neonBlue,
-            width: 4,
-          ),
+          border: Border.all(color: neonBlue, width: 4),
           boxShadow: [
             BoxShadow(
               color: neonBlue.withOpacity(.30),
@@ -1996,10 +2023,7 @@ class _AnalyzeButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool analyzing;
 
-  const _AnalyzeButton({
-    required this.onTap,
-    required this.analyzing,
-  });
+  const _AnalyzeButton({required this.onTap, required this.analyzing});
 
   @override
   Widget build(BuildContext context) {
@@ -2023,17 +2047,12 @@ class _AnalyzeButton extends StatelessWidget {
                 ),
               )
             else
-              const Icon(
-                Icons.auto_awesome_rounded,
-                size: 19,
-              ),
+              const Icon(Icons.auto_awesome_rounded, size: 19),
 
             const SizedBox(width: 9),
 
             Text(
-              analyzing
-                  ? l10n.aiChartAnalyzing
-                  : l10n.aiChartAnalyze,
+              analyzing ? l10n.aiChartAnalyzing : l10n.aiChartAnalyze,
               style: GoogleFonts.poppins(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
@@ -2098,9 +2117,7 @@ class _AnalysisHistoryCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: colors.card,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: colors.border,
-            ),
+            border: Border.all(color: colors.border),
           ),
           child: Row(
             children: [

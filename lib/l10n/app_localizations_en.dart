@@ -928,7 +928,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subscriptionDailySignals => 'Daily Signals';
 
   @override
-  String get subscriptionOnePerDay => '1/day';
+  String get subscriptionOnePerDay => '3/day';
 
   @override
   String get subscriptionUnlimited => 'Unlimited';

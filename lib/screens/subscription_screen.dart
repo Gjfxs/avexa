@@ -6,13 +6,13 @@ import '../l10n/app_localizations.dart';
 import '../services/subscription_service.dart';
 import '../services/subscription_purchase_service.dart';
 import '../services/subscription_state.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key});
 
   @override
-  State<SubscriptionScreen> createState() =>
-      _SubscriptionScreenState();
+  State<SubscriptionScreen> createState() => _SubscriptionScreenState();
 }
 
 class _SubscriptionScreenState extends State<SubscriptionScreen>
@@ -28,11 +28,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   bool _isPro = false;
   bool _isCheckingSubscription = true;
 
-  AvexaColors get colors =>
-      Theme.of(context).extension<AvexaColors>()!;
+  bool _usageLoading = true;
+  bool _usageIsPro = false;
+  int _usedToday = 0;
 
-  AppLocalizations get l10n =>
-      AppLocalizations.of(context)!;
+  AvexaColors get colors => Theme.of(context).extension<AvexaColors>()!;
+
+  AppLocalizations get l10n => AppLocalizations.of(context)!;
 
   @override
   void initState() {
@@ -41,12 +43,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     _isPro = SubscriptionState.instance.isPro;
     _isCheckingSubscription = SubscriptionState.instance.isLoading;
 
-    SubscriptionState.instance.addListener(
-      _onSubscriptionStateChanged,
-    );
+    SubscriptionState.instance.addListener(_onSubscriptionStateChanged);
 
     _initializeStore();
     _refreshSubscriptionStatus();
+    _loadAiChartUsage();
   }
 
   @override
@@ -63,18 +64,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   @override
   void didPopNext() {
     _refreshSubscriptionStatus();
+    _loadAiChartUsage();
   }
 
   @override
   void didPush() {
     _refreshSubscriptionStatus();
+    _loadAiChartUsage();
   }
 
   @override
   void dispose() {
-    SubscriptionState.instance.removeListener(
-      _onSubscriptionStateChanged,
-    );
+    SubscriptionState.instance.removeListener(_onSubscriptionStateChanged);
 
     routeObserver.unsubscribe(this);
 
@@ -90,10 +91,43 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       _isPro = subscription.isPro;
       _isCheckingSubscription = subscription.isLoading;
     });
+
+    _loadAiChartUsage();
   }
 
   Future<void> _refreshSubscriptionStatus() async {
     await SubscriptionState.instance.refresh();
+  }
+
+  Future<void> _loadAiChartUsage() async {
+    try {
+      final response = await Supabase.instance.client.rpc(
+        'get_ai_chart_analysis_usage',
+      );
+
+      if (!mounted) return;
+
+      if (response is! Map) {
+        setState(() {
+          _usageLoading = false;
+        });
+        return;
+      }
+
+      setState(() {
+        _usageIsPro = response['is_pro'] == true;
+        _usedToday = (response['used_today'] as num?)?.toInt() ?? 0;
+        _usageLoading = false;
+      });
+    } catch (e) {
+      debugPrint('SUBSCRIPTION AI CHART USAGE ERROR: $e');
+
+      if (!mounted) return;
+
+      setState(() {
+        _usageLoading = false;
+      });
+    }
   }
 
   Future<void> _initializeStore() async {
@@ -126,6 +160,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         setState(() {
           _purchaseLoading = false;
         });
+
+        await _refreshSubscriptionStatus();
+        await _loadAiChartUsage();
       }
     }
 
@@ -146,6 +183,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   Future<void> _restorePurchases() async {
     await _purchaseService.restorePurchases();
 
+    await _refreshSubscriptionStatus();
+    await _loadAiChartUsage();
+
     if (!mounted) return;
 
     ScaffoldMessenger.of(context)
@@ -158,30 +198,20 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       );
   }
 
-  String get monthlyPrice =>
-      _purchaseService.monthlyProduct?.price ?? '\$9.99';
+  String get monthlyPrice => _purchaseService.monthlyProduct?.price ?? '\$9.99';
 
-  String get yearlyPrice =>
-      _purchaseService.yearlyProduct?.price ?? '\$79.99';
+  String get yearlyPrice => _purchaseService.yearlyProduct?.price ?? '\$79.99';
 
   // ============================================================
   // LOCALIZED BANNERS
   // ============================================================
 
-  String _bannerPath({
-    required bool isPro,
-    required String languageCode,
-  }) {
+  String _bannerPath({required bool isPro, required String languageCode}) {
     final plan = isPro ? 'pro' : 'free';
 
-    const supported = {
-      'en', 'pl', 'de', 'ja', 'ru',
-      'ar', 'zh', 'es', 'pt',
-    };
+    const supported = {'en', 'pl', 'de', 'ja', 'ru', 'ar', 'zh', 'es', 'pt'};
 
-    final language = supported.contains(languageCode)
-        ? languageCode
-        : 'en';
+    final language = supported.contains(languageCode) ? languageCode : 'en';
 
     return 'assets/images/avexa_subscription_${plan}_$language.png';
   }
@@ -189,21 +219,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   Widget _buildSubscriptionBanner({required bool isPro}) {
     final languageCode = Localizations.localeOf(context).languageCode;
 
-    final path = _bannerPath(
-      isPro: isPro,
-      languageCode: languageCode,
-    );
+    final path = _bannerPath(isPro: isPro, languageCode: languageCode);
 
-    final fallback = _bannerPath(
-      isPro: isPro,
-      languageCode: 'en',
-    );
+    final fallback = _bannerPath(isPro: isPro, languageCode: 'en');
 
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-      ),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
         child: Image.asset(
@@ -220,8 +242,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               fallback,
               width: double.infinity,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) =>
-                  const SizedBox.shrink(),
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             );
           },
         ),
@@ -238,17 +259,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     if (_isCheckingSubscription) {
       return Scaffold(
         backgroundColor: colors.background,
-        body: const Center(
-          child: CircularProgressIndicator(
-            color: neonBlue,
-          ),
-        ),
+        body: const Center(child: CircularProgressIndicator(color: neonBlue)),
       );
     }
 
-    return _isPro
-        ? _buildProScreen(context)
-        : _buildFreeScreen(context);
+    return _isPro ? _buildProScreen(context) : _buildFreeScreen(context);
   }
 
   // ============================================================
@@ -270,6 +285,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               const SizedBox(height: 14),
 
               _buildSubscriptionBanner(isPro: false),
+
+              const SizedBox(height: 16),
+
+              _buildAiChartUsageCard(),
 
               const SizedBox(height: 28),
 
@@ -354,6 +373,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               const SizedBox(height: 14),
 
               _buildSubscriptionBanner(isPro: true),
+
+              const SizedBox(height: 16),
+
+              _buildAiChartUsageCard(),
 
               const SizedBox(height: 20),
 
@@ -460,6 +483,76 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     );
   }
 
+  Widget _buildAiChartUsageCard() {
+    final isPro = _isPro || _usageIsPro;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      decoration: BoxDecoration(
+        color: neonBlue.withOpacity(.045),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: neonBlue.withOpacity(.18)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: neonBlue.withOpacity(.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: neonBlue,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'AI Chart analyses today',
+                  style: TextStyle(
+                    color: colors.primaryText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                if (_usageLoading)
+                  const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: neonBlue,
+                    ),
+                  )
+                else
+                  Text(
+                    isPro
+                        ? 'Unlimited'
+                        : '${_usedToday.clamp(0, 3)}/3 analyses used',
+                    style: TextStyle(
+                      color: neonBlue,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (isPro && !_usageLoading)
+            const Icon(Icons.verified_rounded, color: neonBlue, size: 21),
+        ],
+      ),
+    );
+  }
+
   // ============================================================
   // BILLING SELECTOR
   // ============================================================
@@ -527,9 +620,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: selected
-                        ? Colors.white
-                        : colors.secondaryText,
+                    color: selected ? Colors.white : colors.secondaryText,
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
@@ -687,18 +778,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
           const SizedBox(height: 2),
           Text(
             subtitle,
-            style: TextStyle(
-              color: colors.secondaryText,
-              fontSize: 12,
-            ),
+            style: TextStyle(color: colors.secondaryText, fontSize: 12),
           ),
           if (badge != null) ...[
             const SizedBox(height: 6),
             Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 7,
-                vertical: 4,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
               decoration: BoxDecoration(
                 color: neonBlue.withOpacity(.12),
                 borderRadius: BorderRadius.circular(7),
@@ -840,18 +925,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     bool isLast = false,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 13,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: BoxDecoration(
         border: isLast
             ? null
-            : Border(
-                top: BorderSide(
-                  color: colors.border.withOpacity(.65),
-                ),
-              ),
+            : Border(top: BorderSide(color: colors.border.withOpacity(.65))),
       ),
       child: Row(
         children: [
@@ -871,26 +949,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
             width: 70,
             child: _buildFeatureValue(freeValue, isPro: false),
           ),
-          SizedBox(
-            width: 70,
-            child: _buildFeatureValue(proValue, isPro: true),
-          ),
+          SizedBox(width: 70, child: _buildFeatureValue(proValue, isPro: true)),
         ],
       ),
     );
   }
 
-  Widget _buildFeatureValue(
-    String value, {
-    required bool isPro,
-  }) {
+  Widget _buildFeatureValue(String value, {required bool isPro}) {
     if (value == '✓') {
       return const Center(
-        child: Icon(
-          Icons.check_circle_rounded,
-          color: neonBlue,
-          size: 18,
-        ),
+        child: Icon(Icons.check_circle_rounded, color: neonBlue, size: 18),
       );
     }
 
@@ -926,9 +994,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       decoration: BoxDecoration(
         color: neonBlue.withOpacity(.045),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: neonBlue.withOpacity(.18),
-        ),
+        border: Border.all(color: neonBlue.withOpacity(.18)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -975,9 +1041,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       decoration: BoxDecoration(
         color: neonGreen.withOpacity(.045),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: neonGreen.withOpacity(.22),
-        ),
+        border: Border.all(color: neonGreen.withOpacity(.22)),
       ),
       child: Row(
         children: [
@@ -988,11 +1052,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               color: neonGreen.withOpacity(.10),
               shape: BoxShape.circle,
             ),
-            child: const Icon(
-              Icons.check_rounded,
-              color: neonGreen,
-              size: 24,
-            ),
+            child: const Icon(Icons.check_rounded, color: neonGreen, size: 24),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -1010,10 +1070,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
                 const SizedBox(height: 5),
                 Text(
                   l10n.subscriptionActiveDescription,
-                  style: TextStyle(
-                    color: colors.secondaryText,
-                    fontSize: 11.5,
-                  ),
+                  style: TextStyle(color: colors.secondaryText, fontSize: 11.5),
                 ),
               ],
             ),
@@ -1034,9 +1091,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       decoration: BoxDecoration(
         color: neonBlue.withOpacity(.045),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: neonBlue.withOpacity(.20),
-        ),
+        border: Border.all(color: neonBlue.withOpacity(.20)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1080,11 +1135,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         color: neonBlue.withOpacity(.10),
         shape: BoxShape.circle,
       ),
-      child: Icon(
-        icon,
-        color: neonBlue,
-        size: 22,
-      ),
+      child: Icon(icon, color: neonBlue, size: 22),
     );
   }
 
@@ -1188,9 +1239,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
           ),
         ),
         style: OutlinedButton.styleFrom(
-          side: BorderSide(
-            color: neonRed.withOpacity(.30),
-          ),
+          side: BorderSide(color: neonRed.withOpacity(.30)),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),

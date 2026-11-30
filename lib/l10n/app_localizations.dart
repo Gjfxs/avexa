@@ -1807,7 +1807,7 @@ abstract class AppLocalizations {
   /// No description provided for @subscriptionOnePerDay.
   ///
   /// In en, this message translates to:
-  /// **'1/day'**
+  /// **'3/day'**
   String get subscriptionOnePerDay;
 
   /// No description provided for @subscriptionUnlimited.

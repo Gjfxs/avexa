@@ -236,17 +236,17 @@ serve(async (req) => {
     // Keep the existing history column compatible with older records.
     const analysis = readableAnalysis(analysisData);
 
+    // Save analysis through the atomic limit-checking database function.
     const {
       data: savedAnalysis,
       error: saveError,
-    } = await supabaseAdmin
-      .from("ai_chart_analyses")
-      .insert({
-        user_id: user.id,
-        analysis,
-      })
-      .select("id, created_at")
-      .single();
+    } = await supabaseAdmin.rpc(
+      "save_ai_chart_analysis_with_limit",
+      {
+        p_user_id: user.id,
+        p_analysis: analysis,
+      },
+    );
 
     if (saveError) {
       console.error("Failed to save chart analysis:", saveError);
@@ -255,15 +255,43 @@ serve(async (req) => {
       }, 500);
     }
 
+    if (!savedAnalysis || typeof savedAnalysis !== "object") {
+      console.error("Invalid save response:", savedAnalysis);
+      return jsonResponse({
+        error: "Invalid response from chart analysis storage.",
+      }, 500);
+    }
+
+    if (savedAnalysis.allowed === false) {
+      return jsonResponse({
+        error: "Daily chart analysis limit reached.",
+        code: "DAILY_LIMIT_REACHED",
+        usage: {
+          is_pro: false,
+          used_today: savedAnalysis.used_today,
+          remaining: 0,
+          daily_limit: 3,
+        },
+      }, 429);
+    }
+
     return jsonResponse({
       analysis,
       analysis_data: analysisData,
       saved: true,
-      analysis_id: savedAnalysis?.id,
-      created_at: savedAnalysis?.created_at,
+      analysis_id: savedAnalysis.analysis_id,
+      created_at: savedAnalysis.created_at,
+      usage: {
+        is_pro: savedAnalysis.is_pro,
+        used_today: savedAnalysis.used_today,
+        remaining: savedAnalysis.remaining,
+        daily_limit: savedAnalysis.is_pro ? null : 3,
+      },
     });
   } catch (error) {
     console.error("Chart analysis error:", error);
-    return jsonResponse({ error: "An unexpected chart analysis error occurred." }, 500);
+    return jsonResponse({
+      error: "An unexpected chart analysis error occurred.",
+    }, 500);
   }
 });
