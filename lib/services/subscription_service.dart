@@ -20,23 +20,11 @@ class SubscriptionService {
         return false;
       }
 
-      final now = DateTime.now().toUtc().toIso8601String();
+      final response = await _supabase.rpc('is_pro_entitled');
 
-      final response = await _supabase
-          .from('user_subscriptions')
-          .select('id, status, expires_at, revocation_date')
-          .eq('user_id', user.id)
-          .eq('status', 'active')
-          .gt('expires_at', now)
-          .isFilter('revocation_date', null)
-          .limit(1);
+      final isPro = response == true;
 
       debugPrint('SUBSCRIPTION DEBUG USER: ${user.id}');
-      debugPrint('SUBSCRIPTION DEBUG NOW: $now');
-      debugPrint('SUBSCRIPTION DEBUG RESPONSE: $response');
-
-      final isPro = response.isNotEmpty;
-
       debugPrint('SUBSCRIPTION CHECK: PRO = $isPro');
 
       return isPro;

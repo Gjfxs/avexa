@@ -178,13 +178,15 @@ class _LoginScreenState extends State<LoginScreen>
         child: SingleChildScrollView(
           keyboardDismissBehavior:
               ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.symmetric(
-            horizontal: 24,
-            vertical: 18,
+          padding: const EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 4,
+            bottom: 12,
           ),
           child: Column(
             children: [
-              const SizedBox(height: 24),
+              const SizedBox(height: 4),
 
               Text(
                 l10n.loginTitle,
